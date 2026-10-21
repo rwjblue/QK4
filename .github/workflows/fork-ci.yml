@@ -1,0 +1,288 @@
+name: Fork CI
+
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch'
+      && format('Fork CI ({0}) - {1}', inputs.flavor || 'rwjblue', inputs.ref || 'default')
+      || format('Fork CI - {0}', github.ref_name) }}
+
+on:
+  push:
+    branches: [rwjblue/curated]
+  pull_request:
+    branches: [rwjblue/curated]
+  workflow_dispatch:
+    inputs:
+      flavor:
+        description: 'Release flavor to build and verify'
+        required: false
+        type: choice
+        default: rwjblue
+        options:
+          - rwjblue
+          - vail
+          - halikey-pro
+      ref:
+        description: 'Git ref or commit SHA to build (defaults to the flavor branch)'
+        required: false
+        type: string
+        default: ''
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+      ref:
+        required: false
+        type: string
+        default: ''
+      app-name:
+        required: false
+        type: string
+        default: 'QK4 Vail'
+      bundle-id:
+        required: false
+        type: string
+        default: 'com.rwjblue.qk4.vail'
+    outputs:
+      sha:
+        value: ${{ jobs.version.outputs.sha }}
+      macos-artifact:
+        value: ${{ jobs.macos.outputs.artifact-name }}
+      flatpak-artifact:
+        value: ${{ jobs.flatpak.outputs.artifact-name }}
+      windows-artifact:
+        value: ${{ jobs.windows.outputs.artifact-name }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-ci-${{ github.workflow }}-${{ github.ref }}-${{ inputs.flavor || 'default' }}-${{ inputs.ref || 'head' }}
+  cancel-in-progress: ${{ github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  version:
+    if: github.repository == 'rwjblue/QK4'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      sha: ${{ steps.version.outputs.sha }}
+      app-name: ${{ steps.version.outputs.app-name }}
+      bundle-id: ${{ steps.version.outputs.bundle-id }}
+    steps:
+      - name: Resolve target ref
+        id: target
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_FLAVOR: ${{ inputs.flavor }}
+          INPUT_REF: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          REF="$INPUT_REF"
+          if [ -z "$REF" ] && [ "$EVENT_NAME" = workflow_dispatch ]; then
+            case "${INPUT_FLAVOR:-rwjblue}" in
+              vail) REF="rwjblue/vail-upstream" ;;
+              halikey-pro) REF="rwjblue/halikey-pro" ;;
+              rwjblue) REF="rwjblue/curated" ;;
+              *) echo "::error::Unknown flavor: ${INPUT_FLAVOR}"; exit 1 ;;
+            esac
+          fi
+          echo "ref=${REF:-$GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ steps.target.outputs.ref }}
+
+      - name: Resolve package version and branding
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_FLAVOR: ${{ inputs.flavor }}
+          INPUT_APP_NAME: ${{ inputs.app-name }}
+          INPUT_BUNDLE_ID: ${{ inputs.bundle-id }}
+        run: |
+          set -euo pipefail
+          SHA="$(git rev-parse HEAD)"
+          SHORT_SHA="${SHA:0:7}"
+          # WHY check INPUT_VERSION rather than github.event_name: inside a workflow_call triggered
+          # by a workflow_dispatch caller (fork-release.yml), github.event_name is workflow_dispatch.
+          if [ -n "$INPUT_VERSION" ]; then
+            VERSION="$INPUT_VERSION"
+            APP_NAME="${INPUT_APP_NAME:-QK4 Vail}"
+            BUNDLE_ID="${INPUT_BUNDLE_ID:-com.rwjblue.qk4.vail}"
+          else
+            FLAVOR="${INPUT_FLAVOR:-rwjblue}"
+            VERSION="${FLAVOR}-ci-${SHORT_SHA}"
+            case "$FLAVOR" in
+              vail)
+                APP_NAME="QK4 Vail"
+                BUNDLE_ID="com.rwjblue.qk4.vail"
+                ;;
+              halikey-pro)
+                APP_NAME="QK4 HaliKey Pro"
+                BUNDLE_ID="com.rwjblue.qk4.halikey-pro"
+                ;;
+              rwjblue)
+                APP_NAME="QK4 rwjblue"
+                BUNDLE_ID="com.rwjblue.qk4.rwjblue"
+                ;;
+              *)
+                echo "::error::Unknown flavor: ${FLAVOR}"
+                exit 1
+                ;;
+            esac
+          fi
+          [[ "$VERSION" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || exit 1
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "app-name=$APP_NAME" >> "$GITHUB_OUTPUT"
+          echo "bundle-id=$BUNDLE_ID" >> "$GITHUB_OUTPUT"
+
+  format:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+      - name: Check formatting with upstream's pinned version
+        run: scripts/check-format.sh --bootstrap
+      - name: Check Qt version drift
+        run: scripts/check-qt-version.sh
+
+  tests:
+    needs: version
+    name: Tests (sanitizers ${{ matrix.sanitize }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitize: ['OFF', 'ON']
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: 4
+      QT_QPA_PLATFORM: offscreen
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+      ASAN_OPTIONS: detect_leaks=1:strict_string_checks=1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl-dev libegl-dev libxkbcommon-dev \
+            libopus-dev libhidapi-dev libusb-1.0-0-dev libssl-dev libudev-dev libasound2-dev
+      - name: Read Qt version
+        # WHY: tests run on the exact Qt every package ships with (.github/qt-version), not Ubuntu's
+        # Qt 6.4.2, which is older than the app's own floor and tested a Qt nobody runs.
+        run: echo "QT_VERSION=$(tr -d '[:space:]' < .github/qt-version)" >> "$GITHUB_ENV"
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: 'linux'
+          target: 'desktop'
+          arch: 'linux_gcc_64'
+          modules: 'qtmultimedia qtshadertools qtserialport'
+          cache: true
+
+      - name: Configure tests
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" -DQK4_TESTS_SANITIZE=${{ matrix.sanitize }}
+      - name: Build all tests
+        run: cmake --build build --target qk4_tests
+      - name: Run all tests
+        run: ctest --test-dir build --output-on-failure
+
+  rtsan-tests:
+    needs: version
+    name: RealtimeSanitizer Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      LLVM_MAJOR: '22'
+      CMAKE_BUILD_PARALLEL_LEVEL: 4
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+
+      - name: Install Clang from apt.llvm.org
+        run: |
+          set -euo pipefail
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o llvm.asc
+          fpr=$(gpg --show-keys --with-colons llvm.asc | awk -F: '/^fpr/ {print $10; exit}')
+          if [ "$fpr" != "6084F3CF814B57C1CF12EFD515CF4D18AF4F7421" ]; then
+            echo "::error::apt.llvm.org signing key fingerprint is $fpr, expected 6084F3CF814B57C1CF12EFD515CF4D18AF4F7421"
+            exit 1
+          fi
+          gpg --dearmor < llvm.asc | sudo tee /usr/share/keyrings/apt.llvm.org.gpg > /dev/null
+          codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
+          echo "deb [signed-by=/usr/share/keyrings/apt.llvm.org.gpg] http://apt.llvm.org/${codename}/ llvm-toolchain-${codename}-${LLVM_MAJOR} main" \
+            | sudo tee /etc/apt/sources.list.d/llvm.list
+          sudo apt-get update
+          sudo apt-get install -y "clang-${LLVM_MAJOR}" "libclang-rt-${LLVM_MAJOR}-dev" "llvm-${LLVM_MAJOR}"
+          "clang++-${LLVM_MAJOR}" --version
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get install -y \
+            libopus-dev libhidapi-dev libusb-1.0-0-dev libssl-dev libudev-dev libasound2-dev
+
+      - name: Read Qt version
+        run: echo "QT_VERSION=$(tr -d '[:space:]' < .github/qt-version)" >> "$GITHUB_ENV"
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: 'linux'
+          target: 'desktop'
+          arch: 'linux_gcc_64'
+          cache: true
+
+      - name: Configure CMake (RealtimeSanitizer on for tests)
+        run: >-
+          cmake -B build-rtsan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DQK4_TESTS_ONLY=ON -DQK4_TESTS_RTSAN=ON
+          "-DCMAKE_C_COMPILER=clang-${LLVM_MAJOR}" "-DCMAKE_CXX_COMPILER=clang++-${LLVM_MAJOR}"
+
+      - name: Build instrumented tests
+        run: cmake --build build-rtsan --target qk4_tests --parallel 4
+
+      - name: Run instrumented tests
+        run: |
+          export RTSAN_OPTIONS="halt_on_error=1:external_symbolizer_path=/usr/lib/llvm-${LLVM_MAJOR}/bin/llvm-symbolizer"
+          ctest --test-dir build-rtsan --output-on-failure
+
+  macos:
+    needs: version
+    uses: ./.github/workflows/_build-macos.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+      ref: ${{ needs.version.outputs.sha }}
+      retention-days: 14
+      sign: false
+      fork-branding: true
+      app-name: ${{ needs.version.outputs.app-name }}
+      bundle-id: ${{ needs.version.outputs.bundle-id }}
+
+  flatpak:
+    needs: version
+    uses: ./.github/workflows/_build-flatpak.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+      ref: ${{ needs.version.outputs.sha }}
+      retention-days: 14
+
+  windows:
+    needs: version
+    uses: ./.github/workflows/_build-windows.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+      ref: ${{ needs.version.outputs.sha }}
+      retention-days: 14
