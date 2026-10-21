@@ -1,0 +1,262 @@
+name: Fork Release
+
+run-name: >-
+  ${{ github.event_name == 'push'
+      && format('Release {0}', github.ref_name)
+      || format('{0} {1} ({2})', inputs.flavor || 'vail', inputs.version || 'rehearsal', inputs.publish && 'publish' || 'rehearsal') }}
+
+on:
+  push:
+    # Upstream release.yml (v*) is disabled on rwjblue/QK4 so vail-v* cannot trigger it.
+    tags:
+      - 'vail-v*'
+      - 'halikey-pro-v*'
+      - 'rwjblue-v*'
+      - 'fork-v*'
+  workflow_dispatch:
+    inputs:
+      flavor:
+        description: 'Release track to build (vail, halikey-pro, or rwjblue curated)'
+        required: true
+        type: choice
+        default: halikey-pro
+        options:
+          - halikey-pro
+          - vail
+          - rwjblue
+      version:
+        description: 'Base version (e.g. 0.8.1-beta.1.1). Required when publish is true.'
+        required: false
+        type: string
+        default: ''
+      ref:
+        description: 'Git ref or commit SHA to build (blank uses the flavor default branch)'
+        required: false
+        type: string
+        default: ''
+      publish:
+        description: 'Create the GitHub tag and publish a prerelease (false = rehearsal only)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-release-${{ github.ref }}-${{ inputs.flavor || 'tag' }}-${{ inputs.version || 'rehearsal' }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    if: github.repository == 'rwjblue/QK4'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      flavor: ${{ steps.version.outputs.flavor }}
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      ref: ${{ steps.version.outputs.ref }}
+      app-name: ${{ steps.version.outputs.app-name }}
+      bundle-id: ${{ steps.version.outputs.bundle-id }}
+      notes-file: ${{ steps.version.outputs.notes-file }}
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Resolve flavor, version, and release notes gate
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_FLAVOR: ${{ inputs.flavor }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_REF: ${{ inputs.ref }}
+          INPUT_PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          PUBLISH="false"
+          TAG=""
+          REF=""
+
+          if [ "$EVENT_NAME" = push ]; then
+            PUBLISH="true"
+            TAG="$GITHUB_REF_NAME"
+            REF="$GITHUB_SHA"
+            if [[ "$TAG" =~ ^vail-v([0-9][A-Za-z0-9._-]*)$ ]]; then
+              FLAVOR="vail"
+              BASE="${BASH_REMATCH[1]}"
+            elif [[ "$TAG" =~ ^fork-v([0-9][A-Za-z0-9._-]*)$ ]]; then
+              FLAVOR="vail"
+              BASE="${BASH_REMATCH[1]}"
+            elif [[ "$TAG" =~ ^halikey-pro-v([0-9][A-Za-z0-9._-]*)$ ]]; then
+              FLAVOR="halikey-pro"
+              BASE="${BASH_REMATCH[1]}"
+            elif [[ "$TAG" =~ ^rwjblue-v([0-9][A-Za-z0-9._-]*)$ ]]; then
+              FLAVOR="rwjblue"
+              BASE="${BASH_REMATCH[1]}"
+            else
+              echo "::error::Unsupported release tag format: ${TAG}"
+              exit 1
+            fi
+            VERSION="${BASE}-${FLAVOR}"
+          else
+            FLAVOR="${INPUT_FLAVOR:-halikey-pro}"
+            PUBLISH="${INPUT_PUBLISH:-false}"
+            case "$FLAVOR" in
+              vail)
+                DEFAULT_REF="rwjblue/vail-upstream"
+                TAG_PREFIX="vail-v"
+                ;;
+              halikey-pro)
+                DEFAULT_REF="rwjblue/halikey-pro"
+                TAG_PREFIX="halikey-pro-v"
+                ;;
+              rwjblue)
+                DEFAULT_REF="rwjblue/curated"
+                TAG_PREFIX="rwjblue-v"
+                ;;
+              *)
+                echo "::error::Unknown flavor: ${FLAVOR}"
+                exit 1
+                ;;
+            esac
+            REF="${INPUT_REF:-$DEFAULT_REF}"
+            if [ "$PUBLISH" = "true" ]; then
+              if [[ ! "$INPUT_VERSION" =~ ^[0-9][A-Za-z0-9._-]*$ ]]; then
+                echo "::error::publish=true requires a valid version like 0.8.1-beta.1.1 (got '${INPUT_VERSION}')."
+                exit 1
+              fi
+              TAG="${TAG_PREFIX}${INPUT_VERSION}"
+              VERSION="${INPUT_VERSION}-${FLAVOR}"
+            else
+              if [ -n "$INPUT_VERSION" ]; then
+                [[ "$INPUT_VERSION" =~ ^[0-9][A-Za-z0-9._-]*$ ]] || exit 1
+                VERSION="${INPUT_VERSION}-${FLAVOR}-rehearsal"
+              else
+                VERSION="${FLAVOR}-rehearsal-${GITHUB_SHA:0:7}"
+              fi
+            fi
+          fi
+
+          case "$FLAVOR" in
+            vail)
+              APP_NAME="QK4 Vail"
+              BUNDLE_ID="com.rwjblue.qk4.vail"
+              NOTES_FILE="docs/vail-release-notes.md"
+              ;;
+            halikey-pro)
+              APP_NAME="QK4 HaliKey Pro"
+              BUNDLE_ID="com.rwjblue.qk4.halikey-pro"
+              NOTES_FILE="docs/halikey-pro-release-notes.md"
+              ;;
+            rwjblue)
+              APP_NAME="QK4 rwjblue"
+              BUNDLE_ID="com.rwjblue.qk4.rwjblue"
+              NOTES_FILE="docs/rwjblue-release-notes.md"
+              ;;
+          esac
+
+          if [ "$PUBLISH" = "true" ]; then
+            if [ ! -f "$NOTES_FILE" ]; then
+              echo "::error::Missing release notes file ${NOTES_FILE}."
+              exit 1
+            fi
+            EXPECTED_HEADER="# QK4 ${VERSION} (hardware testing)"
+            if [ "$(head -n 1 "$NOTES_FILE")" != "$EXPECTED_HEADER" ]; then
+              echo "::error::Update ${NOTES_FILE} heading to '${EXPECTED_HEADER}' before publishing."
+              exit 1
+            fi
+          fi
+
+          echo "flavor=$FLAVOR" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+          echo "app-name=$APP_NAME" >> "$GITHUB_OUTPUT"
+          echo "bundle-id=$BUNDLE_ID" >> "$GITHUB_OUTPUT"
+          echo "notes-file=$NOTES_FILE" >> "$GITHUB_OUTPUT"
+          echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    uses: ./.github/workflows/fork-ci.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+      ref: ${{ needs.version.outputs.ref }}
+      app-name: ${{ needs.version.outputs.app-name }}
+      bundle-id: ${{ needs.version.outputs.bundle-id }}
+
+  release:
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ needs.build.outputs.macos-artifact }}
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ needs.build.outputs.flatpak-artifact }}
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ needs.build.outputs.windows-artifact }}
+          path: QK4-windows
+      - name: Create Windows portable archive
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: zip -qr "QK4-${VERSION}-windows-x86_64.zip" QK4-windows
+      - name: Prepare checksums and release notes
+        env:
+          FLAVOR: ${{ needs.version.outputs.flavor }}
+          VERSION: ${{ needs.version.outputs.version }}
+          BUILD_SHA: ${{ needs.build.outputs.sha }}
+          NOTES_FILE: ${{ needs.version.outputs.notes-file }}
+        run: |
+          set -euo pipefail
+          sha256sum "QK4-${VERSION}-macos.dmg" "QK4-${VERSION}-linux-x86_64.flatpak" \
+            "QK4-${VERSION}-windows-x86_64.zip" > SHA256SUMS.txt
+          cp "$NOTES_FILE" RELEASE_NOTES.md
+          printf '\nBuilt from %s.\n' "$BUILD_SHA" >> RELEASE_NOTES.md
+          if [ "$FLAVOR" = "vail" ] || [ "$FLAVOR" = "rwjblue" ]; then
+            printf '\nSetup, limitations, and maintenance: %s/%s/blob/%s/docs/vail-fork.md\n' \
+              "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_SHA" >> RELEASE_NOTES.md
+          fi
+          printf '\n[Build and verification run](%s/%s/actions/runs/%s).\n' \
+            "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> RELEASE_NOTES.md
+          {
+            echo "Flavor: ${FLAVOR}"
+            echo "Built from ${BUILD_SHA}."
+            echo
+            cat RELEASE_NOTES.md
+            echo
+            cat SHA256SUMS.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Save assembled release assets
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ${{ needs.version.outputs.flavor }}-release-${{ needs.version.outputs.version }}
+          path: |
+            QK4-*.dmg
+            QK4-*.flatpak
+            QK4-*.zip
+            SHA256SUMS.txt
+            RELEASE_NOTES.md
+          retention-days: 14
+      - name: Publish fork prerelease
+        if: needs.version.outputs.publish == 'true'
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64
+        with:
+          tag_name: ${{ needs.version.outputs.tag }}
+          target_commitish: ${{ needs.build.outputs.sha }}
+          name: QK4 ${{ needs.version.outputs.version }} (hardware testing)
+          prerelease: true
+          make_latest: false
+          body_path: RELEASE_NOTES.md
+          fail_on_unmatched_files: true
+          files: |
+            QK4-${{ needs.version.outputs.version }}-macos.dmg
+            QK4-${{ needs.version.outputs.version }}-linux-x86_64.flatpak
+            QK4-${{ needs.version.outputs.version }}-windows-x86_64.zip
+            SHA256SUMS.txt
