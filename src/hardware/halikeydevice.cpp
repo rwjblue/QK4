@@ -1,12 +1,16 @@
 #include "halikeydevice.h"
 #include "logging/logcategories.h"
 #include "logging/logsink.h"
+#include "halikey_pro_protocol.h"
 #include "halikeymidiworker.h"
+#include "halikeyportscan.h"
+#include "halikeyproconsole.h"
 #include "halikeyv14worker.h"
 #include "halikeyworkerbase.h"
 #include "utils/threadshutdown.h"
 #include "vailmidiworker.h"
 #include <QDebug>
+#include <QMetaObject>
 #include <QSerialPortInfo>
 #include <RtMidi.h>
 #include <chrono>
@@ -16,11 +20,17 @@ namespace {
 // already closed a MIDI port before the join. The rest is closing the port handle.
 constexpr std::chrono::milliseconds kWorkerStopTimeout{1000};
 // MoMIDI note 31 is the PTT input (notes 20/21 are the paddle levers, 30 a straight key).
-constexpr int kMidiPttNote = 31;
+constexpr int kMidiPttNote = HaliKeyPro::kPttNote;
+
+std::int64_t steadyNowNs() noexcept {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
 } // namespace
 
 HalikeyDevice::HalikeyDevice(int deviceType, QObject *parent)
-    : QObject(parent), m_midiSink(std::make_shared<HaliKeyMidiSink>()), m_deviceType(deviceType),
+    : QObject(parent), m_midiSink(std::make_shared<HaliKeyMidiSink>()),
+      m_proKeyingActivityNs(std::make_shared<std::atomic<std::int64_t>>(0)), m_deviceType(deviceType),
       m_pttWake(new ThreadWake(this)) {
     connect(m_pttWake, &ThreadWake::woken, this, &HalikeyDevice::drainPttContacts);
 }
@@ -32,6 +42,9 @@ void HalikeyDevice::setMidiSink(std::function<void(int, int, int, double)> sink)
     // (src/hardware/README.md). Every message still reaches the keyer, mapped or not, because it
     // counts its deltas from the previous note.
     m_midiSink->set([this](int status, int note, int velocity, double deltaTime) {
+        if (note == HaliKeyPro::kKeyerNote && (status == 0x90 || status == 0x80)) {
+            m_proKeyingActivityNs->store(steadyNowNs(), std::memory_order_release);
+        }
         if (note == kMidiPttNote && (status == 0x90 || status == 0x80)) {
             // WHY 0x90 is a press whatever its velocity: only 0x80 releases, as the keyer's own
             // decoding has it. The option is checked here so an unwanted contact costs one atomic
@@ -81,6 +94,7 @@ bool HalikeyDevice::openPort(const QString &portName) {
     m_portName = portName;
     m_pttAccepting.store(true, std::memory_order_release);
 
+    const bool isPro = (m_deviceType == Pro);
     if (m_deviceType == Vail) {
         auto *vail = new VailMidiWorker(portName, m_vailWpm, m_vailPitchHz, m_vailMode);
         m_worker = vail;
@@ -106,7 +120,7 @@ bool HalikeyDevice::openPort(const QString &portName) {
                 emit routedVailKeyingCommand(QStringLiteral("RX;"), *token);
             },
             Qt::DirectConnection);
-    } else if (m_deviceType == Midi) {
+    } else if (isMidiTransport()) {
         m_worker = new HaliKeyMidiWorker(portName, m_midiSink);
     } else {
         m_worker = new HaliKeyV14Worker(portName);
@@ -143,15 +157,47 @@ bool HalikeyDevice::openPort(const QString &portName) {
             Qt::DirectConnection);
     }
     m_worker->setStraightKey(m_straightKey.load(std::memory_order_acquire));
+    if (isPro) {
+        // Runs on m_workerThread (normal priority for MIDI workers), never on RtMidi's RT thread.
+        m_proConsole = new HaliKeyProConsole(m_proKeyingActivityNs);
+        m_proConsole->moveToThread(m_workerThread);
+        connect(m_proConsole, &HaliKeyProConsole::deviceWpmChanged, this, &HalikeyDevice::proDeviceWpmChanged,
+                Qt::QueuedConnection);
+        connect(
+            m_proConsole, &HaliKeyProConsole::serialSyncActiveChanged, this,
+            [this](bool active) {
+                if (m_proSerialSyncActive != active) {
+                    m_proSerialSyncActive = active;
+                    emit proSerialSyncActiveChanged(active);
+                }
+            },
+            Qt::QueuedConnection);
+        connect(m_workerThread, &QThread::finished, m_proConsole, &QObject::deleteLater);
+    }
+
     const quint64 generation = ++m_workerGeneration;
     connect(m_worker, &HaliKeyWorkerBase::portOpened, this, [this, generation]() {
         if (generation != m_workerGeneration || !m_worker)
             return;
         const char *transport = m_deviceType == Vail   ? "(Vail MIDI)"
+                                : m_deviceType == Pro  ? "(HaliKey Pro)"
                                 : m_deviceType == Midi ? "(MIDI)"
                                                        : "(V1.4 serial)";
         qCInfo(lcCwHalikey) << "CW keyer opened on" << m_portName << transport;
         m_connected = true;
+        if (m_proConsole && m_proSyncEnabled) {
+            if (m_proRadioWpm > 0)
+                QMetaObject::invokeMethod(m_proConsole, &HaliKeyProConsole::setRadioWpm, Qt::QueuedConnection,
+                                          m_proRadioWpm);
+            if (m_proRadioPitchHz > 0)
+                QMetaObject::invokeMethod(m_proConsole, &HaliKeyProConsole::setRadioPitch, Qt::QueuedConnection,
+                                          m_proRadioPitchHz);
+            if (m_hasProRadioPaddleParams)
+                QMetaObject::invokeMethod(m_proConsole, &HaliKeyProConsole::setRadioPaddleParams, Qt::QueuedConnection,
+                                          m_proRadioIambic, m_proRadioReversed);
+            QMetaObject::invokeMethod(m_proConsole, &HaliKeyProConsole::openForMidiPort, Qt::QueuedConnection,
+                                      m_portName);
+        }
         emit connected();
         updateVailRouting();
     });
@@ -210,6 +256,9 @@ void HalikeyDevice::closeWorker(bool cleanupVail) {
     }
     // Disconnect worker signals FIRST — prevent stale queued events
     // from reaching slots after state reset
+    if (m_proConsole) {
+        disconnect(m_proConsole, nullptr, this, nullptr);
+    }
     if (m_worker) {
         disconnect(m_worker, nullptr, this, nullptr);
         m_worker->stop();
@@ -220,15 +269,18 @@ void HalikeyDevice::closeWorker(bool cleanupVail) {
         }
     }
 
-    // The worker goes with its thread (finished -> deleteLater), or stays on it if the thread is
-    // disowned; its paddle line into this object was cut above either way.
+    // The worker and pro console go with their thread (finished -> deleteLater), or stay on it if
+    // the thread is disowned; their signals into this object were cut above either way.
     ThreadShutdown::retire(m_workerThread, deadline, lcCwHalikey());
     m_worker = nullptr;
     m_vailWorkerEpoch.reset();
     m_vailWorkerEnabled = false;
+    m_proConsole = nullptr;
 
     bool wasConnected = m_connected;
+    bool wasProSync = m_proSerialSyncActive;
     m_connected = false;
+    m_proSerialSyncActive = false;
 
     // Anything the worker published before it stopped is no longer about a port that exists. The
     // consumer is told the device went away instead, which releases the transmitter.
@@ -236,6 +288,9 @@ void HalikeyDevice::closeWorker(bool cleanupVail) {
     while (m_pttEdges.pop(stale)) {
     }
 
+    if (wasProSync) {
+        emit proSerialSyncActiveChanged(false);
+    }
     if (wasConnected) {
         emit disconnected();
     }
@@ -288,6 +343,53 @@ void HalikeyDevice::updateVailRouting() {
                                                 "disconnected; reconnect before keying again."));
         }
     }
+}
+
+void HalikeyDevice::setProSyncEnabled(bool enabled) {
+    if (m_proSyncEnabled == enabled)
+        return;
+    m_proSyncEnabled = enabled;
+    if (!m_proConsole || !m_connected)
+        return;
+    if (enabled) {
+        if (m_proRadioWpm > 0)
+            QMetaObject::invokeMethod(m_proConsole, &HaliKeyProConsole::setRadioWpm, Qt::QueuedConnection,
+                                      m_proRadioWpm);
+        if (m_proRadioPitchHz > 0)
+            QMetaObject::invokeMethod(m_proConsole, &HaliKeyProConsole::setRadioPitch, Qt::QueuedConnection,
+                                      m_proRadioPitchHz);
+        if (m_hasProRadioPaddleParams)
+            QMetaObject::invokeMethod(m_proConsole, &HaliKeyProConsole::setRadioPaddleParams, Qt::QueuedConnection,
+                                      m_proRadioIambic, m_proRadioReversed);
+        QMetaObject::invokeMethod(m_proConsole, &HaliKeyProConsole::openForMidiPort, Qt::QueuedConnection, m_portName);
+    } else {
+        QMetaObject::invokeMethod(m_proConsole, &HaliKeyProConsole::close, Qt::QueuedConnection);
+    }
+}
+
+void HalikeyDevice::setProRadioWpm(int wpm) {
+    if (wpm <= 0)
+        return;
+    m_proRadioWpm = wpm;
+    if (m_proConsole)
+        QMetaObject::invokeMethod(m_proConsole, &HaliKeyProConsole::setRadioWpm, Qt::QueuedConnection, wpm);
+}
+
+void HalikeyDevice::setProRadioPitch(int hz) {
+    if (hz <= 0)
+        return;
+    m_proRadioPitchHz = hz;
+    if (m_proConsole)
+        QMetaObject::invokeMethod(m_proConsole, &HaliKeyProConsole::setRadioPitch, Qt::QueuedConnection, hz);
+}
+
+void HalikeyDevice::setProRadioPaddleParams(QChar iambicMode, bool reversed) {
+    m_proRadioIambic = iambicMode;
+    m_proRadioReversed = reversed;
+    m_hasProRadioPaddleParams = true;
+    if (m_proConsole)
+        QMetaObject::invokeMethod(m_proConsole, &HaliKeyProConsole::setRadioPaddleParams, Qt::QueuedConnection,
+                                  iambicMode, reversed);
 }
 
 bool HalikeyDevice::isConnected() const {

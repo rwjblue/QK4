@@ -36,9 +36,10 @@ CwKeyerPage::CwKeyerPage(HalikeyDevice *halikeyDevice, RadioState *radioState, C
     m_cwKeyerDeviceTypeCombo->setStyleSheet(K4Styles::Dialog::comboBox());
     m_cwKeyerDeviceTypeCombo->addItem("HaliKey Serial", HaliKeyPortScan::kSerialType);
     m_cwKeyerDeviceTypeCombo->addItem("HaliKey MIDI", HaliKeyPortScan::kMidiType);
+    m_cwKeyerDeviceTypeCombo->addItem("HaliKey Pro", HaliKeyPortScan::kProType);
     m_cwKeyerDeviceTypeCombo->addItem("Vail Adapter (local keyer)", HalikeyDevice::Vail);
-    m_cwKeyerDeviceTypeCombo->setCurrentIndex(
-        m_cwKeyerDeviceTypeCombo->findData(RadioSettings::instance()->halikeyDeviceType()));
+    const int savedTypeIdx = m_cwKeyerDeviceTypeCombo->findData(RadioSettings::instance()->halikeyDeviceType());
+    m_cwKeyerDeviceTypeCombo->setCurrentIndex(savedTypeIdx >= 0 ? savedTypeIdx : 0);
     updateCwKeyerDescription();
     connect(m_cwKeyerDeviceTypeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
         if (m_halikeyDevice)
@@ -46,6 +47,7 @@ CwKeyerPage::CwKeyerPage(HalikeyDevice *halikeyDevice, RadioState *radioState, C
         RadioSettings::instance()->setHalikeyDeviceType(m_cwKeyerDeviceTypeCombo->itemData(index).toInt());
         updateCwKeyerDescription();
         updateSidetoneControls();
+        updateDeviceTypeVisibility();
         populateCwKeyerPorts();
     });
     OptionsPageLayout::addRow(form, this, "Device Type", m_cwKeyerDeviceTypeCombo);
@@ -86,28 +88,42 @@ CwKeyerPage::CwKeyerPage(HalikeyDevice *halikeyDevice, RadioState *radioState, C
     keyerLayout->setSpacing(D::OptionsRowSpacing);
     layout->addWidget(m_halikeyKeyerSettings);
     auto *keyerForm = OptionsPageLayout::addForm(keyerLayout);
+    m_keyerForm = keyerForm;
     OptionsPageLayout::addSection(keyerForm, m_halikeyKeyerSettings, "Keyer");
-    auto *modeCombo = new QComboBox(m_halikeyKeyerSettings);
-    modeCombo->setObjectName(QStringLiteral("halikeyKeyerMode"));
-    modeCombo->setStyleSheet(K4Styles::Dialog::comboBox());
-    modeCombo->addItem("Follow K4 (Iambic A / B)", 0);
-    modeCombo->addItem("Plain Iambic (no memory)", 1);
-    modeCombo->addItem("Ultimatic", 2);
-    modeCombo->setCurrentIndex(qBound(0, RadioSettings::instance()->halikeyKeyerMode(), 2));
-    connect(modeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [modeCombo](int index) {
-        RadioSettings::instance()->setHalikeyKeyerMode(modeCombo->itemData(index).toInt());
+    m_modeCombo = new QComboBox(m_halikeyKeyerSettings);
+    m_modeCombo->setObjectName(QStringLiteral("halikeyKeyerMode"));
+    m_modeCombo->setStyleSheet(K4Styles::Dialog::comboBox());
+    m_modeCombo->addItem("Follow K4 (Iambic A / B)", 0);
+    m_modeCombo->addItem("Plain Iambic (no memory)", 1);
+    m_modeCombo->addItem("Ultimatic", 2);
+    m_modeCombo->setCurrentIndex(qBound(0, RadioSettings::instance()->halikeyKeyerMode(), 2));
+    connect(m_modeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
+        RadioSettings::instance()->setHalikeyKeyerMode(m_modeCombo->itemData(index).toInt());
     });
-    OptionsPageLayout::addRow(keyerForm, m_halikeyKeyerSettings, "Keyer Mode", modeCombo);
-    auto *inputCombo = new QComboBox(m_halikeyKeyerSettings);
-    inputCombo->setObjectName(QStringLiteral("halikeyInput"));
-    inputCombo->setStyleSheet(K4Styles::Dialog::comboBox());
-    inputCombo->addItem("Paddles", false);
-    inputCombo->addItem("Straight key / external keyer", true);
-    inputCombo->setCurrentIndex(RadioSettings::instance()->halikeyStraightKey() ? 1 : 0);
-    connect(inputCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [inputCombo](int index) {
-        RadioSettings::instance()->setHalikeyStraightKey(inputCombo->itemData(index).toBool());
+    OptionsPageLayout::addRow(keyerForm, m_halikeyKeyerSettings, "Keyer Mode", m_modeCombo);
+    m_inputCombo = new QComboBox(m_halikeyKeyerSettings);
+    m_inputCombo->setObjectName(QStringLiteral("halikeyInput"));
+    m_inputCombo->setStyleSheet(K4Styles::Dialog::comboBox());
+    m_inputCombo->addItem("Paddles", false);
+    m_inputCombo->addItem("Straight key / external keyer", true);
+    m_inputCombo->setCurrentIndex(RadioSettings::instance()->halikeyStraightKey() ? 1 : 0);
+    connect(m_inputCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
+        RadioSettings::instance()->setHalikeyStraightKey(m_inputCombo->itemData(index).toBool());
     });
-    OptionsPageLayout::addRow(keyerForm, m_halikeyKeyerSettings, "Input", inputCombo);
+    OptionsPageLayout::addRow(keyerForm, m_halikeyKeyerSettings, "Input", m_inputCombo);
+
+    m_proSyncCheck = new QCheckBox("Sync speed, pitch, and paddle settings over USB serial", m_halikeyKeyerSettings);
+    m_proSyncCheck->setObjectName(QStringLiteral("halikeyProSync"));
+    m_proSyncCheck->setStyleSheet(K4Styles::Dialog::checkBox());
+    m_proSyncCheck->setChecked(RadioSettings::instance()->halikeyProSync());
+    connect(m_proSyncCheck, &QCheckBox::toggled, this,
+            [](bool on) { RadioSettings::instance()->setHalikeyProSync(on); });
+    keyerForm->addRow(QString(), m_proSyncCheck);
+    m_proSyncHelp = OptionsPageLayout::addFieldHelp(
+        keyerForm, m_halikeyKeyerSettings,
+        "Mirrors K4 keyer speed, CW pitch, Iambic A/B mode, and paddle orientation onto the HaliKey Pro, "
+        "and updates the K4 when you turn the HaliKey Pro's Speed knob. Uncheck to keep the USB serial "
+        "port free for a terminal or firmware updates.");
 
     m_pttCheck = new QCheckBox("Use the key or pedal as PTT in voice modes", m_halikeyKeyerSettings);
     m_pttCheck->setObjectName(QStringLiteral("halikeyPtt"));
@@ -138,9 +154,9 @@ CwKeyerPage::CwKeyerPage(HalikeyDevice *halikeyDevice, RadioState *radioState, C
     });
     connect(ditMemSlider, &QSlider::sliderReleased, this,
             [ditMemSlider]() { RadioSettings::instance()->setHalikeyDitMemoryDelay(ditMemSlider->value()); });
-    OptionsPageLayout::addRow(keyerForm, m_halikeyKeyerSettings, "Dit Memory Delay",
-                              OptionsPageLayout::sliderField(ditMemSlider, ditMemValue, m_halikeyKeyerSettings));
-    OptionsPageLayout::addFieldHelp(
+    m_ditMemField = OptionsPageLayout::sliderField(ditMemSlider, ditMemValue, m_halikeyKeyerSettings);
+    OptionsPageLayout::addRow(keyerForm, m_halikeyKeyerSettings, "Dit Memory Delay", m_ditMemField);
+    m_keyerHelp = OptionsPageLayout::addFieldHelp(
         keyerForm, m_halikeyKeyerSettings,
         "Iambic A or B follows the K4's own keyer setting. Dit Memory Delay applies to Iambic B: a dit "
         "tapped in the first part of a dah is ignored rather than remembered, which stops unwanted extra "
@@ -194,7 +210,8 @@ CwKeyerPage::CwKeyerPage(HalikeyDevice *halikeyDevice, RadioState *radioState, C
     auto *monitorHelp = OptionsPageLayout::addFieldHelp(
         m_sidetoneForm, this,
         "Enable this if the K4's CW monitor comes back late through receive audio. "
-        "It mutes the radio monitor while keying; the Vail buzzer and Computer Volume are separate.");
+        "It mutes the radio monitor while keying; the Vail buzzer, HaliKey Pro sidetone, and Computer Volume are "
+        "separate.");
     monitorHelp->setObjectName(QStringLiteral("remoteCwMonitorHelp"));
 
     OptionsPageLayout::addSection(m_sidetoneForm, this, "Remote Keying");
@@ -226,7 +243,9 @@ CwKeyerPage::CwKeyerPage(HalikeyDevice *halikeyDevice, RadioState *radioState, C
     if (m_halikeyDevice) {
         connect(m_halikeyDevice, &HalikeyDevice::connected, this, &CwKeyerPage::updateCwKeyerStatus);
         connect(m_halikeyDevice, &HalikeyDevice::disconnected, this, &CwKeyerPage::updateCwKeyerStatus);
+        connect(m_halikeyDevice, &HalikeyDevice::proSerialSyncActiveChanged, this, &CwKeyerPage::updateCwKeyerStatus);
     }
+    updateDeviceTypeVisibility();
     populateCwKeyerPorts();
     updateCwKeyerStatus();
 }
@@ -293,7 +312,8 @@ void CwKeyerPage::hideEvent(QHideEvent *event) {
 
 void CwKeyerPage::startScan(int deviceType) {
     m_portScan->request(deviceType, [deviceType]() {
-        if (deviceType == HaliKeyPortScan::kMidiType || deviceType == HalikeyDevice::Vail)
+        if (deviceType == HaliKeyPortScan::kMidiType || deviceType == HaliKeyPortScan::kProType ||
+            deviceType == HalikeyDevice::Vail)
             return HalikeyDevice::availableMidiDevices();
         QStringList names;
         const auto ports = HalikeyDevice::availablePortsDetailed();
@@ -345,7 +365,13 @@ void CwKeyerPage::updateCwKeyerDescription() {
             "port (it may use its board name). Keep radio mode off. "
             "Reverse paddles physically; the K4's reversal setting does not affect Vail. "
             "A continuous key-down over 2.4 seconds stops transmission until all inputs release.");
+    } else if (type == HaliKeyPortScan::kProType) {
+        m_cwKeyerDescLabel->setText("Connect a HaliKey Pro to use its onboard low-latency hardware keyer and "
+                                    "headset sidetone. QK4 forwards its timed MIDI key events (note 30) and "
+                                    "suppresses computer sidetone; select HaliKey Pro in Audio options to mix "
+                                    "receive audio into the same headset.");
     } else if (type == HaliKeyPortScan::kMidiType) {
+        // WHY no PTT here: the footswitch/PTT input is deliberately not wired (CwController).
         m_cwKeyerDescLabel->setText("Connect a HaliKey MIDI paddle interface to send CW via the K4's keyer. "
                                     "The HaliKey MIDI uses standard MIDI note events to detect paddle inputs.");
     } else {
@@ -357,12 +383,17 @@ void CwKeyerPage::updateCwKeyerDescription() {
 }
 
 void CwKeyerPage::updateSidetoneControls() {
-    const bool vail = m_cwKeyerDeviceTypeCombo->currentData().toInt() == HalikeyDevice::Vail;
-    const bool computer = !vail || RadioSettings::instance()->vailComputerSidetone();
+    const int type = m_cwKeyerDeviceTypeCombo->currentData().toInt();
+    const bool vail = type == HalikeyDevice::Vail;
+    const bool isPro = type == HalikeyDevice::Pro;
+    const bool computer = (!vail && !isPro) || (vail && RadioSettings::instance()->vailComputerSidetone());
     m_halikeyKeyerSettings->setVisible(!vail);
     m_sidetoneForm->setRowVisible(m_sidetoneSourceRow, vail);
     m_sidetoneForm->setRowVisible(m_sidetoneVolumeRow, computer);
-    if (!vail) {
+    if (isPro) {
+        m_sidetoneHelpLabel->setText("Computer sidetone is off. HaliKey Pro generates local sidetone directly in "
+                                     "your headset; adjust its level with the Morse Volume knob.");
+    } else if (!vail) {
         m_sidetoneHelpLabel->setText("Sound uses the speaker selected in Audio Output settings. 0% mutes computer "
                                      "sidetone. Pitch follows the K4's CW Pitch setting.");
     } else if (computer) {
@@ -380,6 +411,31 @@ void CwKeyerPage::updateSidetoneControls() {
     }
 }
 
+void CwKeyerPage::updateDeviceTypeVisibility() {
+    if (!m_keyerForm || !m_cwKeyerDeviceTypeCombo)
+        return;
+    const bool isPro = m_cwKeyerDeviceTypeCombo->currentData().toInt() == HalikeyDevice::Pro;
+    m_keyerForm->setRowVisible(m_modeCombo, !isPro);
+    m_keyerForm->setRowVisible(m_inputCombo, !isPro);
+    m_keyerForm->setRowVisible(m_ditMemField, !isPro);
+    m_keyerForm->setRowVisible(m_keyerHelp, !isPro);
+    m_keyerForm->setRowVisible(m_proSyncCheck, isPro);
+    m_keyerForm->setRowVisible(m_proSyncHelp, isPro);
+    if (m_pttCheck) {
+        m_pttCheck->setText(isPro ? QStringLiteral("Use the PTT switch or headset PTT in voice modes")
+                                  : QStringLiteral("Use the key or pedal as PTT in voice modes"));
+    }
+    if (m_pttHelp) {
+        m_pttHelp->setText(
+            isPro ? "In USB, LSB, AM and FM, holding the HaliKey Pro's PTT jack or OHIS headset PTT (MIDI note 31) "
+                    "transmits with QK4's Audio Input device, as the on-screen PTT button does. A switch already "
+                    "held when you enter a voice mode does not transmit until you release and press it again."
+                  : "In USB, LSB, AM and FM, holding the dit lever, key or pedal transmits with QK4's Audio Input "
+                    "device, as the on-screen PTT button does. In CW that same contact is the dit lever and this does "
+                    "nothing. A contact already held when you enter a voice mode does not transmit until you release "
+                    "and press it again.");
+    }
+}
 void CwKeyerPage::onCwKeyerRefreshClicked() {
     populateCwKeyerPorts();
 }
@@ -406,7 +462,12 @@ void CwKeyerPage::updateCwKeyerStatus() {
     bool isConnected = m_halikeyDevice && m_halikeyDevice->isConnected();
 
     if (isConnected) {
-        m_cwKeyerStatusLabel->setText(QString("Connected to %1").arg(m_halikeyDevice->portName()));
+        QString text = QString("Connected to %1").arg(m_halikeyDevice->portName());
+        if (m_halikeyDevice->deviceType() == HaliKeyPortScan::kProType) {
+            text += m_halikeyDevice->isProSerialSyncActive() ? QStringLiteral(" (serial sync)")
+                                                             : QStringLiteral(" (MIDI only)");
+        }
+        m_cwKeyerStatusLabel->setText(text);
         K4Styles::setStyleState(m_cwKeyerStatusLabel, K4Styles::StateProperty, K4Styles::Dialog::StatusOk);
         m_cwKeyerConnectBtn->setText("Disconnect");
     } else {

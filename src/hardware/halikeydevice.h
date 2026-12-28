@@ -10,11 +10,12 @@
 #include <QStringList>
 #include <QThread>
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <memory>
-#include <functional>
 #include "vail_cat_routing.h"
 
+class HaliKeyProConsole;
 class HaliKeyWorkerBase;
 struct HaliKeyMidiSink;
 
@@ -37,9 +38,9 @@ class HalikeyDevice : public QObject {
     Q_OBJECT
 
 public:
-    enum DeviceType { Serial = 0, Midi = 1, Vail = 2 };
+    enum DeviceType { Serial = 0, Midi = 1, Pro = 2, Vail = 3 };
 
-    // deviceType: 0 = V1.4 serial, 1 = HaliKey MIDI, 2 = Vail. HardwareController passes
+    // deviceType: 0 = V1.4 serial, 1 = HaliKey MIDI, 2 = HaliKey Pro, 3 = Vail. HardwareController passes
     // the current RadioSettings value at construction and re-sets it
     // via setDeviceType() when settings change — this device class
     // never reads RadioSettings itself, keeping the hardware layer
@@ -51,6 +52,7 @@ public:
     bool openPort(const QString &portName);
     void closePort();
     bool isConnected() const;
+    bool isProSerialSyncActive() const { return m_proSerialSyncActive; }
     QString portName() const;
 
     void setDeviceType(int deviceType);
@@ -59,6 +61,12 @@ public:
     void configureVailKeyer(int wpm, int pitchHz, int mode);
     void setVailKeyingEnabled(bool enabled);
     std::shared_ptr<VailCatRouting::Control> vailRoutingControl() const { return m_vailRouting; }
+
+    // HaliKey Pro USB serial console sync (WPM, pitch, Iambic A/B + paddle orientation).
+    void setProSyncEnabled(bool enabled);
+    void setProRadioWpm(int wpm);
+    void setProRadioPitch(int hz);
+    void setProRadioPaddleParams(QChar iambicMode, bool reversed);
 
     void setMidiSink(std::function<void(int, int, int, double)> sink);
     void setStraightKey(bool straight);
@@ -74,7 +82,7 @@ public:
     /// has only the CTS line, which the pedal and the dit lever share. In a voice mode the keyer
     /// is inhibited (hardware/cwgate.h), so CTS has no CW meaning left to confuse it with.
     /// Vail has its own timed-keying protocol and no PTT contact here.
-    bool supportsPttContact() const { return m_deviceType == Serial || m_deviceType == Midi; }
+    bool supportsPttContact() const { return m_deviceType == Serial || m_deviceType == Midi || m_deviceType == Pro; }
 
     // The device's PTT contact: MoMIDI note 31, or the serial CTS line. Off until asked for,
     // because reporting it costs a lock-free push and a wake-up on a real-time thread and nothing
@@ -106,8 +114,13 @@ signals:
     // receiver's business — see controllers/devicepttcontroller.h.
     void pttContactChanged(bool pressed);
 
+    // HaliKey Pro serial console: operator changed WPM on the device (Speed knob or OLED menu).
+    void proDeviceWpmChanged(int wpm);
+    void proSerialSyncActiveChanged(bool active);
+
 private:
     void drainPttContacts(); // this object's thread, via m_pttWake
+    bool isMidiTransport() const { return m_deviceType == Midi || m_deviceType == Pro; }
 
     void closeWorker(bool cleanupVail);
     void updateVailRouting();
@@ -116,6 +129,8 @@ private:
     std::atomic<bool> m_straightKey{false};
     QThread *m_workerThread = nullptr;
     HaliKeyWorkerBase *m_worker = nullptr;
+    HaliKeyProConsole *m_proConsole = nullptr;
+    std::shared_ptr<std::atomic<std::int64_t>> m_proKeyingActivityNs;
 
     QString m_portName;
     bool m_connected = false;
@@ -129,6 +144,13 @@ private:
     std::shared_ptr<quint64> m_vailWorkerEpoch;
     bool m_vailWorkerEnabled = false;
     quint64 m_workerGeneration = 0;
+    bool m_proSyncEnabled = true;
+    bool m_proSerialSyncActive = false;
+    int m_proRadioWpm = 0;
+    int m_proRadioPitchHz = 0;
+    QChar m_proRadioIambic;
+    bool m_proRadioReversed = false;
+    bool m_hasProRadioPaddleParams = false;
 
     // The PTT contact path. A real-time thread may not emit a queued signal (CONVENTIONS Rule 16),
     // so an edge is pushed here and the owning thread is poked through ThreadWake.
