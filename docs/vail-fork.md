@@ -78,20 +78,20 @@ outside the PTT path. The CW Keyer regression checks cover both HaliKey controls
 and both Vail sidetone sources. This branch update has not been released;
 `fork-v0.8.1-beta.1.3` and its assets remain fixed at the `96cfd741` baseline.
 
-The December 28, 2026 refresh moves the maintained bookmarks to upstream
-`development` at `3eee5dc2`, incorporating 12 more upstream commits. It brings
-message-memory right-click repeat and loopback UI coverage
-([#188](https://github.com/mikeg-dal/QK4/pull/188),
-[#215](https://github.com/mikeg-dal/QK4/pull/215)), the five-level waterfall
-SPEED ladder with frame duplication and its geometry test fix, Windows vcpkg
-bootstrap retries, and removal of the retired Qt 6.11 canary workflow. On the
-fork default branch, `rwjblue/curated` combines `rwjblue/vail-upstream`
-with `rwjblue/halikey-pro` (built on upstream
-[#218](https://github.com/mikeg-dal/QK4/pull/218)), adding a dedicated
-**HaliKey Pro** device type (note 30 keying, note 31 voice PTT, computer
-sidetone suppression, and bidirectional USB serial sync for WPM, pitch, and
-Iambic/swap settings) alongside **Vail Adapter**. Historical `fork-v*` tags and
-assets remain fixed at their original baselines.
+The December 29, 2026 refresh moves `rwjblue/curated` onto upstream
+`development` at `25d8eeeb`, where both **HaliKey Pro**
+([#219](https://github.com/mikeg-dal/QK4/pull/219), building on
+[#218](https://github.com/mikeg-dal/QK4/pull/218)) and **Vail Adapter**
+([#184](https://github.com/mikeg-dal/QK4/pull/184)) have now merged upstream.
+On top of `development@upstream`, `rwjblue/curated` combines the remaining open
+upstream PR branches: `rwjblue/memory-restore-quick-memories`
+([#220](https://github.com/mikeg-dal/QK4/pull/220), restoring per-band K4 Quick
+Memories `STORE`/`RCL` -> `M1`–`M4` while QK4's memory overlay is open) and
+`rwjblue/halikey-pro-followups`
+([#221](https://github.com/mikeg-dal/QK4/pull/221), preventing 5–7 WPM Speed
+knob pushback below the K4 floor, debouncing pitch writes, and clarifying
+Software Keyer mode usage). Historical `fork-v*` tags and assets remain fixed
+at their original baselines.
 
 Releases are **prereleases for testing**. Earlier builds were tested with a
 physical Vail and K4 through 28 WPM, including key-up/disconnect and both buzzer
@@ -348,24 +348,26 @@ reproduction steps.
   source branch for an upstream PR targeting `development`. The earlier separate
   RealtimeSanitizer CI repair landed upstream as `07dc7b5b`; it is no longer a
   fork-only commit.
-- `rwjblue/curated` is the fork's default branch. It sits on top of the merged
-  feature branches (`rwjblue/vail-upstream` + `rwjblue/halikey-pro`) and owns
-  the shared fork CI, packaging, README, release notes, and this guide.
+- `rwjblue/curated` is the fork's default branch. Both HaliKey Pro (#219) and
+  Vail Adapter (#184) are now merged in `development@upstream`, so
+  `rwjblue/curated` sits on top of the merged open PR branches
+  (`rwjblue/halikey-pro-followups` + `rwjblue/memory-restore-quick-memories`)
+  and owns the shared fork CI, packaging, README, release notes, and this guide.
 - Keep fixes in the layer that owns them. Pure upstream PR branches stay free
   of fork packaging files; `rwjblue/curated` owns fork distribution and
   maintenance.
 - Fork releases use three tracks built from one shared workflow layer on `rwjblue/curated`:
   - **Vail (`vail-v<upstream-version>.<rev>`):** built from pure `rwjblue/vail-upstream`, packaged as `QK4 Vail.app` (`com.rwjblue.qk4.vail`), notes in [vail-release-notes.md](vail-release-notes.md). Historical `fork-v*` tags remain fixed and supported.
   - **HaliKey Pro (`halikey-pro-v<upstream-version>.<rev>`):** built from pure `rwjblue/halikey-pro` ([upstream #219](https://github.com/mikeg-dal/QK4/pull/219), zero Vail changes), packaged as `QK4 HaliKey Pro.app` (`com.rwjblue.qk4.halikey-pro`), notes in [halikey-pro-release-notes.md](halikey-pro-release-notes.md).
-  - **Curated (`rwjblue-v<upstream-version>.<rev>`):** built from `rwjblue/curated` (merging `rwjblue/vail-upstream` + `rwjblue/halikey-pro`), packaged as `QK4 rwjblue.app` (`com.rwjblue.qk4.rwjblue`), notes in [rwjblue-release-notes.md](rwjblue-release-notes.md).
+  - **Curated (`rwjblue-v<upstream-version>.<rev>`):** built from `rwjblue/curated` (merging `rwjblue/halikey-pro-followups` + `rwjblue/memory-restore-quick-memories` on `development@upstream`), packaged as `QK4 rwjblue.app` (`com.rwjblue.qk4.rwjblue`), notes in [rwjblue-release-notes.md](rwjblue-release-notes.md).
 - Do not move published tags. Upstream's `release.yml` (`v*` trigger) is disabled in `rwjblue/QK4` Actions settings so `vail-v*` tags cannot trigger upstream's signed release workflow.
 
 ```text
-development@upstream
-  ├── rwjblue/vail-upstream  (pure Vail runtime, tests, protocol notes)
-  └── rwjblue/halikey-pro    (pure HaliKey Pro PR #219 on #218)
-        \                   /
-         merge commit (Vail + HaliKey Pro)
+development@upstream  (includes merged #219 HaliKey Pro + #184 Vail Adapter)
+  ├── rwjblue/halikey-pro-followups         (pure HaliKey Pro follow-up PR #221)
+  └── rwjblue/memory-restore-quick-memories (pure Quick Memories PR #220)
+        \                                 /
+         merge commit (#221 + #220 on development@upstream)
            └── rwjblue/curated  (shared fork CI, multi-track release, README, guide; default)
 ```
 
