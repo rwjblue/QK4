@@ -70,6 +70,7 @@ jobs:
       sha: ${{ steps.version.outputs.sha }}
       app-name: ${{ steps.version.outputs.app-name }}
       bundle-id: ${{ steps.version.outputs.bundle-id }}
+      build-packages: ${{ steps.version.outputs.build-packages }}
     steps:
       - name: Resolve target ref
         id: target
@@ -135,10 +136,16 @@ jobs:
             esac
           fi
           [[ "$VERSION" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || exit 1
+          if [ -n "$INPUT_VERSION" ] || [ "$EVENT_NAME" = workflow_dispatch ]; then
+            BUILD_PACKAGES="true"
+          else
+            BUILD_PACKAGES="false"
+          fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           echo "app-name=$APP_NAME" >> "$GITHUB_OUTPUT"
           echo "bundle-id=$BUNDLE_ID" >> "$GITHUB_OUTPUT"
+          echo "build-packages=$BUILD_PACKAGES" >> "$GITHUB_OUTPUT"
 
   format:
     needs: version
@@ -261,6 +268,7 @@ jobs:
 
   macos:
     needs: version
+    if: needs.version.result == 'success' && needs.version.outputs.build-packages == 'true'
     uses: ./.github/workflows/_build-macos.yml
     with:
       version: ${{ needs.version.outputs.version }}
@@ -273,6 +281,7 @@ jobs:
 
   flatpak:
     needs: version
+    if: needs.version.result == 'success' && needs.version.outputs.build-packages == 'true'
     uses: ./.github/workflows/_build-flatpak.yml
     with:
       version: ${{ needs.version.outputs.version }}
@@ -281,6 +290,7 @@ jobs:
 
   windows:
     needs: version
+    if: needs.version.result == 'success' && needs.version.outputs.build-packages == 'true'
     uses: ./.github/workflows/_build-windows.yml
     with:
       version: ${{ needs.version.outputs.version }}

@@ -369,13 +369,17 @@ development@upstream
            └── rwjblue/curated  (shared fork CI, multi-track release, README, guide; default)
 ```
 
-`fork-ci.yml` runs on pushes and pull requests to `rwjblue/curated`, and on demand.
-It runs the upstream-pinned formatting check and the full unit-test suite on
-Linux, both normally and under ASAN/UBSAN. macOS and Windows run twenty-one
-focused suites: six Vail suites, two CW monitor suites, two virtual-clock
-PaddleKeyer suites, SidetoneScheduler, SerialLinePoller, MIDI port matching,
-KzEgress, RtScheduling, ThreadShutdown, HaliKeyPortScan, MidiDeviceWatcher,
-PttGate, ThreadWake, and TransmitOwner.
+`fork-ci.yml` runs on pushes and pull requests to `rwjblue/curated`, on manual
+`workflow_dispatch`, and when called by `fork-release.yml`. Every run executes
+the upstream-pinned formatting check, the full Linux unit-test suite (both
+normally and under ASAN/UBSAN), and RealtimeSanitizer tests. Packaging builds
+(macOS, Windows, and Flatpak) run only on `fork-release.yml` and manual
+`workflow_dispatch` runs so routine pushes stay fast and do not contend for
+hosted `macos-15` runners. When packaging runs, macOS and Windows execute
+twenty-one focused suites: six Vail suites, two CW monitor suites, two
+virtual-clock PaddleKeyer suites, SidetoneScheduler, SerialLinePoller, MIDI
+port matching, KzEgress, RtScheduling, ThreadShutdown, HaliKeyPortScan,
+MidiDeviceWatcher, PttGate, ThreadWake, and TransmitOwner.
 Windows keeps compiler results in the GitHub Actions cache and saves vcpkg
 packages immediately after successful configuration, so a later test failure
 does not discard the dependency build. The CW monitor integration suite writes
