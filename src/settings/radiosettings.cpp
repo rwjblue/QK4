@@ -75,7 +75,7 @@ int percent(qint64 value) {
 }
 
 int halikeyDeviceTypeIndex(qint64 type) {
-    return static_cast<int>(std::clamp<qint64>(type, 0, 2)); // 0 = V1.4 serial, 1 = MIDI, 2 = Vail
+    return static_cast<int>(std::clamp<qint64>(type, 0, 3)); // 0 = V1.4 serial, 1 = MIDI, 2 = HaliKey Pro, 3 = Vail
 }
 
 int halikeyKeyerModeIndex(qint64 mode) {
@@ -791,6 +791,18 @@ void RadioSettings::setVailComputerSidetone(bool enabled) {
     }
 }
 
+bool RadioSettings::halikeyProSync() const {
+    return m_halikeyProSync;
+}
+
+void RadioSettings::setHalikeyProSync(bool enabled) {
+    if (m_halikeyProSync != enabled) {
+        m_halikeyProSync = enabled;
+        save();
+        emit halikeyProSyncChanged(enabled);
+    }
+}
+
 // =============================================================================
 // KPOD+ Keyer Settings
 // =============================================================================
@@ -1028,6 +1040,7 @@ void RadioSettings::load() {
     m_halikeyDitMemoryDelay = percent(storedInt(m_settings.value("halikey/ditMemoryDelay"), 33));
     m_halikeyMuteRadioMonitor = m_settings.value("halikey/muteRadioMonitor", false).toBool();
     m_vailComputerSidetone = m_settings.value("vail/computerSidetone", false).toBool();
+    m_halikeyProSync = m_settings.value("halikey/proSync", true).toBool();
 
     // KPOD+ keyer settings
     m_kpodPlusEncodeMode = kpodPlusEncodeModeIndex(storedInt(m_settings.value("kpodPlus/encodeMode"), 0));
@@ -1151,6 +1164,7 @@ void RadioSettings::save() {
     m_settings.setValue("halikey/ditMemoryDelay", m_halikeyDitMemoryDelay);
     m_settings.setValue("halikey/muteRadioMonitor", m_halikeyMuteRadioMonitor);
     m_settings.setValue("vail/computerSidetone", m_vailComputerSidetone);
+    m_settings.setValue("halikey/proSync", m_halikeyProSync);
 
     // KPOD+ keyer settings
     m_settings.setValue("kpodPlus/encodeMode", m_kpodPlusEncodeMode);

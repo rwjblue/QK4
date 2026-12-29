@@ -12,15 +12,19 @@
 #include "connectioncontroller.h"
 #include "hardware/cwgate.h"
 #include "hardware/cwmonitormute.h"
+#include "hardware/halikey_pro_protocol.h"
 #include "hardware/halikeydevice.h"
+#include "hardware/halikeyportscan.h"
 #include "hardware/keyerruntime.h"
 #include "hardware/kpodplusdevice.h"
 #include "hardware/paddlekeyer.h"
 #include "hardware/vail_sidetone_routing.h"
 #include "models/radiostate.h"
+#include "network/catframes.h"
 #include "network/kzegress.h"
 #include "network/tcpclient.h"
 #include "settings/radiosettings.h"
+#include "utils/radioutils.h"
 
 namespace {
 
@@ -58,8 +62,10 @@ CwController::CwController(RadioState *radioState, ConnectionController *connect
     // Configuration from the K4 (the source of truth) and from settings
     // =========================================================================
     auto *settings = RadioSettings::instance();
-    m_cachedIsV14.store(settings->halikeyDeviceType() == HalikeyDevice::Serial, std::memory_order_release);
-    m_vailSelected->store(settings->halikeyDeviceType() == HalikeyDevice::Vail, std::memory_order_release);
+    const int initialType = settings->halikeyDeviceType();
+    m_isPro = (initialType == HalikeyDevice::Pro);
+    m_cachedIsV14.store(initialType == HalikeyDevice::Serial, std::memory_order_release);
+    m_vailSelected->store(initialType == HalikeyDevice::Vail, std::memory_order_release);
     m_vailComputerSidetone->store(settings->vailComputerSidetone(), std::memory_order_release);
     m_vailSidetoneRoute = std::make_shared<VailSidetoneRouting::Route>();
     wireKeyingRoutes();
@@ -70,26 +76,34 @@ CwController::CwController(RadioState *radioState, ConnectionController *connect
             updateVailSidetone(true);
         }
     });
-    m_keyer->setStraightKeying(settings->halikeyStraightKey());
+    m_keyer->setStraightKeying(m_isPro || settings->halikeyStraightKey());
     m_keyer->setDitMemoryDelayPercent(settings->halikeyDitMemoryDelay());
     // WHY: the shared I/O policy owns monitor muting for both keyers; a second restore deadline
     // could unmute the radio after switching from HaliKey to Vail mid-burst.
     m_keyer->setMuteRadioMonitor(false);
+    m_halikey->setProSyncEnabled(settings->halikeyProSync());
     if (m_radioState->keyDownInitialDelayMs() >= 0)
         m_keyer->setKeyDownInitialDelayMs(m_radioState->keyDownInitialDelayMs());
     applySpeed();
     applyMode();
     applyReversal();
-    if (m_radioState->cwPitch() > 0)
+    if (m_radioState->keyerSpeed() > 0)
+        m_halikey->setProRadioWpm(m_radioState->keyerSpeed());
+    if (m_radioState->cwPitch() > 0) {
         QMetaObject::invokeMethod(m_sidetone, &SidetoneGenerator::setFrequency, Qt::QueuedConnection,
                                   m_radioState->cwPitch());
+        m_halikey->setProRadioPitch(m_radioState->cwPitch());
+    }
+    if (m_radioState->iambicMode() == 'A' || m_radioState->iambicMode() == 'B')
+        m_halikey->setProRadioPaddleParams(m_radioState->iambicMode(), m_radioState->paddleOrientation() == 'R');
 
     connect(m_radioState, &RadioState::keyerSpeedChanged, this, [this](int wpm) {
         applySpeed();
         configureVailKeyer();
-        // K4 is the source of truth — mirror the speed onto the KPOD+ keyer.
+        // K4 is the source of truth — mirror the speed onto hardware keyers.
         if (m_kpodPlus->isPolling())
             m_kpodPlus->setKeyerSpeed(wpm);
+        m_halikey->setProRadioWpm(wpm);
     });
 
     connect(m_radioState, &RadioState::keyerPaddleChanged, this, [this](QChar iambic, QChar paddle, int /*weight*/) {
@@ -99,22 +113,38 @@ CwController::CwController(RadioState *radioState, ConnectionController *connect
         configureVailKeyer();
         if (m_kpodPlus->isPolling())
             m_kpodPlus->setKeyerParams(iambic == 'B' ? 1 : 0, paddle == 'R');
+        if (iambic == 'A' || iambic == 'B')
+            m_halikey->setProRadioPaddleParams(iambic, paddle == 'R');
     });
 
     connect(m_radioState, &RadioState::cwPitchChanged, this, [this](int pitchHz) {
         configureVailKeyer();
         QMetaObject::invokeMethod(m_sidetone, &SidetoneGenerator::setFrequency, Qt::QueuedConnection, pitchHz);
-        // K4 is the source of truth — mirror the CW pitch onto the KPOD+ keyer.
+        // K4 is the source of truth — mirror the CW pitch onto hardware keyers.
         if (m_kpodPlus->isPolling())
             m_kpodPlus->setCwPitch(pitchHz);
+        m_halikey->setProRadioPitch(pitchHz);
+    });
+
+    connect(m_halikey, &HalikeyDevice::proDeviceWpmChanged, this, [this](int wpm) {
+        if (!m_radioReady)
+            return;
+        const int clamped = std::clamp(wpm, RadioUtils::KEYER_WPM_MIN, RadioUtils::KEYER_WPM_MAX);
+        if (m_radioState->keyerSpeed() == clamped)
+            return;
+        m_connection->sendCAT(QString::fromLatin1(CatFrames::keyerSpeed(clamped)));
+        m_radioState->setKeyerSpeed(clamped);
     });
 
     connect(m_radioState, &RadioState::keyDownInitialDelayChanged, this,
             [this](int ms) { m_keyer->setKeyDownInitialDelayMs(ms); });
 
-    connect(settings, &RadioSettings::halikeyDeviceTypeChanged, this, [this](int type) {
+    connect(settings, &RadioSettings::halikeyDeviceTypeChanged, this, [this, settings](int type) {
+        m_isPro = (type == HalikeyDevice::Pro);
         m_cachedIsV14.store(type == HalikeyDevice::Serial, std::memory_order_release);
         m_vailSelected->store(type == HalikeyDevice::Vail, std::memory_order_release);
+        m_keyer->setStraightKeying(m_isPro || settings->halikeyStraightKey());
+        applyReversal();
         m_keyer->releasePaddles();
         updateVailSidetone(true);
         configureVailKeyer();
@@ -123,12 +153,14 @@ CwController::CwController(RadioState *radioState, ConnectionController *connect
     connect(settings, &RadioSettings::halikeyKeyerModeChanged, this, [this](int) { applyMode(); });
     m_halikey->setStraightKey(settings->halikeyStraightKey());
     connect(settings, &RadioSettings::halikeyStraightKeyChanged, this, [this](bool straight) {
-        m_keyer->setStraightKeying(straight);
+        m_keyer->setStraightKeying(m_isPro || straight);
         m_halikey->setStraightKey(straight);
         applyReversal();
     });
     connect(settings, &RadioSettings::halikeyDitMemoryDelayChanged, this,
             [this](int percent) { m_keyer->setDitMemoryDelayPercent(percent); });
+    connect(settings, &RadioSettings::halikeyProSyncChanged, this,
+            [this](bool enabled) { m_halikey->setProSyncEnabled(enabled); });
     // =========================================================================
     // Inhibit: radio ready, in CW, KPOD+ not owning CW
     // =========================================================================
@@ -226,10 +258,20 @@ void CwController::applyMode() {
 }
 
 void CwController::applyReversal() {
+    if (m_isPro) {
+        m_reversed.store(false, std::memory_order_release);
+        m_keyer->setDitNotes({HaliKeyPro::kKeyerNote});
+        m_keyer->setDahNotes({});
+        return;
+    }
     // A straight key is on the dit line whatever the paddle orientation.
-    const bool reversed = m_radioState->paddleOrientation() == 'R' && !RadioSettings::instance()->halikeyStraightKey();
+    const bool straight = RadioSettings::instance()->halikeyStraightKey();
+    const bool reversed = m_radioState->paddleOrientation() == 'R' && !straight;
     const bool changed = m_reversed.exchange(reversed, std::memory_order_acq_rel) != reversed;
-    m_keyer->setDitNotes({reversed ? 21 : 20});
+    if (straight)
+        m_keyer->setDitNotes({20, 30}); // Note 30 carries the HaliKey Pro's built-in keyer output.
+    else
+        m_keyer->setDitNotes({reversed ? 21 : 20});
     m_keyer->setDahNotes({reversed ? 20 : 21});
     // WHY only on a change: KP arrives again whenever the weight or iambic mode moves, which must
     // not cut a burst in progress. A real swap must, or a held lever would change meaning mid-key.
@@ -245,11 +287,11 @@ void CwController::updateInhibit() {
     in.kpodPlusOwnsCw = m_kpodPlusGate;
     in.halikeyOpen = m_halikey->isConnected();
     const bool vail = m_vailSelected->load(std::memory_order_acquire);
+    in.computerSidetoneWanted = !m_isPro && (!vail || m_vailComputerSidetone->load(std::memory_order_acquire));
     const bool inhibited = CwGate::keyerInhibited(in) || vail;
     m_connection->tcpClient()->kzEgress()->setSoftwareKeyingAllowed(!inhibited);
     m_keyer->setInhibited(inhibited);
-    const bool wanted =
-        CwGate::sidetoneStreamWanted(in) && (!vail || m_vailComputerSidetone->load(std::memory_order_acquire));
+    const bool wanted = CwGate::sidetoneStreamWanted(in);
     if (wanted != m_sidetoneStreamWanted) {
         m_sidetoneStreamWanted = wanted;
         QMetaObject::invokeMethod(m_sidetone, &SidetoneGenerator::setStreamWanted, Qt::QueuedConnection, wanted);

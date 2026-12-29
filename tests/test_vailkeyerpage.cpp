@@ -86,18 +86,18 @@ private slots:
             const int vailIndex = combo->findData(HalikeyDevice::Vail);
             QVERIFY(vailIndex >= 0);
             combo->setCurrentIndex(vailIndex);
-            QCOMPARE(combo->currentData().toInt(), 2);
-            QCOMPARE(RadioSettings::instance()->halikeyDeviceType(), 2);
+            QCOMPARE(combo->currentData().toInt(), int(HalikeyDevice::Vail));
+            QCOMPARE(RadioSettings::instance()->halikeyDeviceType(), int(HalikeyDevice::Vail));
         }
 
         QSettings persisted(QSettings::defaultFormat(), QSettings::UserScope, QStringLiteral("QK4"),
                             QStringLiteral("QK4"));
-        QCOMPARE(persisted.value(QStringLiteral("halikey/deviceType")).toInt(), 2);
+        QCOMPARE(persisted.value(QStringLiteral("halikey/deviceType")).toInt(), int(HalikeyDevice::Vail));
 
         CwKeyerPage reopened(nullptr, nullptr, nullptr);
         auto *combo = deviceTypeCombo(reopened);
         QVERIFY(combo);
-        QCOMPARE(combo->currentData().toInt(), 2);
+        QCOMPARE(combo->currentData().toInt(), int(HalikeyDevice::Vail));
         auto *slider = reopened.findChild<QSlider *>(QStringLiteral("computerSidetoneVolume"));
         QVERIFY(slider);
         QVERIFY(slider->isHidden() || slider->parentWidget()->isHidden());

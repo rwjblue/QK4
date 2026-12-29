@@ -138,6 +138,7 @@ private:
     // Main thread only.
     bool m_radioReady = false;
     bool m_kpodPlusGate = false;
+    bool m_isPro = false;
     bool m_sidetoneStreamWanted = false; // last value sent to SidetoneGenerator::setStreamWanted
 
     // true only for V1.4 serial (deviceType 0). Vail bypasses the software keyer.

@@ -16,9 +16,9 @@ class QCheckBox;
 class QFormLayout;
 
 /**
- * @brief OptionsDialog "CW Keyer" tab: HaliKey or Vail device, port and connect, keyer settings,
- *        sidetone source and volume, and the K4's key-down delay (KZL, via CwController). Settings
- *        persist in RadioSettings.
+ * @brief OptionsDialog "CW Keyer" tab: HaliKey (V1.4 serial / MIDI / Pro) or Vail device, port and
+ *        connect, keyer settings, sidetone source and volume, and the K4's key-down delay (KZL,
+ *        via CwController). Settings persist in RadioSettings.
  */
 class CwKeyerPage : public QWidget {
     Q_OBJECT
@@ -47,6 +47,7 @@ private:
     void startScan(int deviceType);
     void applyCwKeyerPorts(int deviceType, const QStringList &ports);
     void updateCwKeyerDescription();
+    void updateDeviceTypeVisibility();
     void showKeyDownDelay(int ms);
     void sendKeyDownDelay();
     void updateSidetoneControls();
@@ -58,6 +59,13 @@ private:
     QPushButton *m_cwKeyerRefreshBtn = nullptr;
     QPushButton *m_cwKeyerConnectBtn = nullptr;
     QLabel *m_cwKeyerStatusLabel = nullptr;
+    QFormLayout *m_keyerForm = nullptr;
+    QComboBox *m_modeCombo = nullptr;
+    QComboBox *m_inputCombo = nullptr;
+    QWidget *m_ditMemField = nullptr;
+    QLabel *m_keyerHelp = nullptr;
+    QCheckBox *m_proSyncCheck = nullptr;
+    QLabel *m_proSyncHelp = nullptr;
     QCheckBox *m_pttCheck = nullptr;
     QLabel *m_pttHelp = nullptr;
     QSlider *m_sidetoneVolumeSlider = nullptr;

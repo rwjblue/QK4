@@ -291,6 +291,8 @@ QString HardwareController::halikeyName() const {
     switch (RadioSettings::instance()->halikeyDeviceType()) {
     case HalikeyDevice::Midi:
         return QStringLiteral("HaliKey MIDI");
+    case HalikeyDevice::Pro:
+        return QStringLiteral("HaliKey Pro");
     case HalikeyDevice::Vail:
         return QStringLiteral("Vail Adapter");
     default:
