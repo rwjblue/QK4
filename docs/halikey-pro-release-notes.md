@@ -1,8 +1,14 @@
-# QK4 0.8.1-beta.1.1-halikey-pro (hardware testing)
+# QK4 0.8.1-beta.1.2-halikey-pro (hardware testing)
 
-This unofficial prerelease adds dedicated [HaliKey Pro](https://electronics.halibut.com/product/halikey-pro/) support to QK4, built directly from [upstream PR #219](https://github.com/mikeg-dal/QK4/pull/219) on upstream `development` at [3eee5dc](https://github.com/mikeg-dal/QK4/commit/3eee5dc241683a458a15724901d3298caacb290b) (building on [upstream PR #218](https://github.com/mikeg-dal/QK4/pull/218) by @aa5sh).
+This unofficial prerelease builds [upstream PR #221](https://github.com/mikeg-dal/QK4/pull/221) on top of upstream `development` at [25d8eee](https://github.com/mikeg-dal/QK4/commit/25d8eeebe54a), where [HaliKey Pro support (#219)](https://github.com/mikeg-dal/QK4/pull/219) (building on [#218](https://github.com/mikeg-dal/QK4/pull/218) by @aa5sh) has now merged.
 
-Highlights:
+Changes since `halikey-pro-v0.8.1-beta.1.1`:
+
+- **Sub-floor Speed knob handling (5–7 WPM):** `SyncState` tracks the K4's 8 WPM floor so turning the HaliKey Pro Speed knob below 8 WPM (when `/knobmin` is lowered) clamps the K4 to `KS008;` once without pushing `/wpm 8` back over the knob.
+- **Debounced CW pitch writes:** Coalesces rapid CW pitch scroll steps through the same 120 ms debounce timer used for WPM.
+- **Software Keyer mode guidance:** Clarifies in Options → CW Keyer that HaliKey Pro mode expects a hardware keyer mode (use **HaliKey MIDI** for Software Keyer mode) and logs a warning if `/dump` reports Software Keyer mode.
+
+Highlights from merged #219:
 
 - **Dedicated HaliKey Pro device type:** Auto-selects `HaliKey Pro-*` MIDI ports, routes MoMIDI note 30 through timed straight-key passthrough (`KZD`/`KZU`), and suppresses QK4's computer sidetone stream so only HaliKey Pro's ~2 ms hardware headset sidetone plays.
 - **Voice-mode PTT:** Supports the HaliKey Pro's dedicated PTT jack and OHIS headset PTT (MIDI note 31) in USB, LSB, AM, and FM via QK4's PTT option.
@@ -16,4 +22,4 @@ Downloads:
 - **Linux:** x86_64 Flatpak using the KDE 6.10 runtime. Its application ID remains shared with upstream QK4.
 - **SHA256SUMS.txt** covers all three packages.
 
-Automated validation covers the full Linux test suite (normal and ASAN/UBSAN), RealtimeSanitizer, focused native CW/HaliKey Pro/PTT suites on macOS and Windows, Windows DXBC shader precompilation, and bundle verification on all three platforms. On-radio bench verification with a physical HaliKey Pro and K4 is in progress.
+Automated validation covers the full Linux test suite (normal and ASAN/UBSAN), RealtimeSanitizer, focused native CW/HaliKey Pro/PTT suites on macOS and Windows, Windows DXBC shader precompilation, and bundle verification on all three platforms. On-radio bench verification with a K4D and physical HaliKey Pro passed for single hardware sidetone, bidirectional WPM/pitch sync from both QK4 and the K4 front panel, Speed knob tracking, serial sync toggle, busy-port MIDI-only fallback, USB hot-unplug, and raw note-30-only MIDI output.

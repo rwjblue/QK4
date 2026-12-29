@@ -1,15 +1,12 @@
-# QK4 0.8.1-beta.1.4-vail (hardware testing)
+# QK4 0.8.1-beta.1.5-vail (hardware testing)
 
-This unofficial fork adds [Vail adapter](https://vailadapter.com/) support to QK4. Vail is an [open-source hardware and firmware project](https://github.com/Vail-CW/vail-adapter); its onboard keyer and buzzer provide immediate local sidetone while QK4 forwards the timed elements to the K4.
+This unofficial fork build packages the landed [Vail adapter](https://vailadapter.com/) integration ([upstream PR #184](https://github.com/mikeg-dal/QK4/pull/184), now merged in upstream `development` as [25d8eee](https://github.com/mikeg-dal/QK4/commit/25d8eeebe54a)) before the next official QK4 beta tag. Vail is an [open-source hardware and firmware project](https://github.com/Vail-CW/vail-adapter); its onboard keyer and buzzer provide immediate local sidetone while QK4 forwards the timed elements to the K4.
 
-This release refreshes the Vail track (`rwjblue/vail-upstream`) onto upstream `development` at [3eee5dc](https://github.com/mikeg-dal/QK4/commit/3eee5dc241683a458a15724901d3298caacb290b), incorporating 13 upstream commits since `fork-v0.8.1-beta.1.3`. See the [upstream changes](https://github.com/mikeg-dal/QK4/compare/96cfd741f38d5accfe29f09c3ff640cf86b31025...3eee5dc241683a458a15724901d3298caacb290b).
+Changes since `vail-v0.8.1-beta.1.4`:
 
-Changes since `fork-v0.8.1-beta.1.3`:
-
-- [Upstream #213](https://github.com/mikeg-dal/QK4/pull/213) extends optional voice-mode PTT to HaliKey Serial in addition to HaliKey MIDI; Vail stays outside the PTT path.
-- [Upstream #188](https://github.com/mikeg-dal/QK4/pull/188) and [#215](https://github.com/mikeg-dal/QK4/pull/215) add right-click repeat on message memories M1–M4 with loopback UI regression coverage.
-- Waterfall SPEED moves to a five-level ladder using frame duplication for fast steps, with its geometry test fix and Windows vcpkg bootstrap retries.
-- Vail keying, sidetone-source selection, and shared K4 CW monitor muting carry forward unchanged.
+- **Merged upstream on top of HaliKey Pro (#219):** `HalikeyDevice::DeviceType` is now permanently `Serial=0, Midi=1, Pro=2, Vail=3` (if upgrading from `vail-v0.8.1-beta.1.4`, re-select **Vail Adapter** in Options → CW Keyer once).
+- **CW Keyer page layout:** Keeps Vail's sidetone-source and buzzer/computer controls while giving PTT its own container so HaliKey Pro retains voice PTT (note 31) and Vail stays outside the PTT path.
+- **Restored threading invariants:** Updated `src/controllers/cwcontroller.h` to document the `TcpClient::setKzFrameFilter` per-source epoch contract explicitly.
 
 In **CW Keyer**, **Vail buzzer** remains the default sidetone source. **Computer audio** enables QK4's sidetone volume control, with MIDI and audio-device latency. Selecting computer audio does not mute the adapter: disconnect Vail in QK4 and use its manual buzzer-mute gesture before reconnecting. No adapter firmware update is required.
 
