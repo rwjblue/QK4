@@ -85,13 +85,16 @@ message-memory right-click repeat and loopback UI coverage
 [#215](https://github.com/mikeg-dal/QK4/pull/215)), the five-level waterfall
 SPEED ladder with frame duplication and its geometry test fix, Windows vcpkg
 bootstrap retries, and removal of the retired Qt 6.11 canary workflow. On the
-fork default branch, `rwjblue/curated` combines `rwjblue/vail-upstream`
-with `rwjblue/halikey-pro` (built on upstream
-[#218](https://github.com/mikeg-dal/QK4/pull/218)), adding a dedicated
+fork default branch, `rwjblue/curated` combines `rwjblue/vail-upstream`,
+`rwjblue/halikey-pro` (built on upstream
+[#218](https://github.com/mikeg-dal/QK4/pull/218)), and
+`rwjblue/memory-restore-quick-memories`
+([#220](https://github.com/mikeg-dal/QK4/pull/220)), adding a dedicated
 **HaliKey Pro** device type (note 30 keying, note 31 voice PTT, computer
 sidetone suppression, and bidirectional USB serial sync for WPM, pitch, and
-Iambic/swap settings) alongside **Vail Adapter**. Historical `fork-v*` tags and
-assets remain fixed at their original baselines.
+Iambic/swap settings) alongside **Vail Adapter**, and restoring per-band K4
+Quick Memories (`STORE`/`RCL` -> `M1`–`M4`) while QK4's memory overlay is open.
+Historical `fork-v*` tags and assets remain fixed at their original baselines.
 
 Releases are **prereleases for testing**. Earlier builds were tested with a
 physical Vail and K4 through 28 WPM, including key-up/disconnect and both buzzer
@@ -349,23 +352,25 @@ reproduction steps.
   RealtimeSanitizer CI repair landed upstream as `07dc7b5b`; it is no longer a
   fork-only commit.
 - `rwjblue/curated` is the fork's default branch. It sits on top of the merged
-  feature branches (`rwjblue/vail-upstream` + `rwjblue/halikey-pro`) and owns
-  the shared fork CI, packaging, README, release notes, and this guide.
+  feature branches (`rwjblue/vail-upstream` + `rwjblue/halikey-pro` +
+  `rwjblue/memory-restore-quick-memories`) and owns the shared fork CI,
+  packaging, README, release notes, and this guide.
 - Keep fixes in the layer that owns them. Pure upstream PR branches stay free
   of fork packaging files; `rwjblue/curated` owns fork distribution and
   maintenance.
 - Fork releases use three tracks built from one shared workflow layer on `rwjblue/curated`:
   - **Vail (`vail-v<upstream-version>.<rev>`):** built from pure `rwjblue/vail-upstream`, packaged as `QK4 Vail.app` (`com.rwjblue.qk4.vail`), notes in [vail-release-notes.md](vail-release-notes.md). Historical `fork-v*` tags remain fixed and supported.
   - **HaliKey Pro (`halikey-pro-v<upstream-version>.<rev>`):** built from pure `rwjblue/halikey-pro` ([upstream #219](https://github.com/mikeg-dal/QK4/pull/219), zero Vail changes), packaged as `QK4 HaliKey Pro.app` (`com.rwjblue.qk4.halikey-pro`), notes in [halikey-pro-release-notes.md](halikey-pro-release-notes.md).
-  - **Curated (`rwjblue-v<upstream-version>.<rev>`):** built from `rwjblue/curated` (merging `rwjblue/vail-upstream` + `rwjblue/halikey-pro`), packaged as `QK4 rwjblue.app` (`com.rwjblue.qk4.rwjblue`), notes in [rwjblue-release-notes.md](rwjblue-release-notes.md).
+  - **Curated (`rwjblue-v<upstream-version>.<rev>`):** built from `rwjblue/curated` (merging `rwjblue/vail-upstream` + `rwjblue/halikey-pro` + `rwjblue/memory-restore-quick-memories`), packaged as `QK4 rwjblue.app` (`com.rwjblue.qk4.rwjblue`), notes in [rwjblue-release-notes.md](rwjblue-release-notes.md).
 - Do not move published tags. Upstream's `release.yml` (`v*` trigger) is disabled in `rwjblue/QK4` Actions settings so `vail-v*` tags cannot trigger upstream's signed release workflow.
 
 ```text
 development@upstream
-  ├── rwjblue/vail-upstream  (pure Vail runtime, tests, protocol notes)
-  └── rwjblue/halikey-pro    (pure HaliKey Pro PR #219 on #218)
-        \                   /
-         merge commit (Vail + HaliKey Pro)
+  ├── rwjblue/vail-upstream                 (pure Vail runtime, tests, protocol notes)
+  ├── rwjblue/halikey-pro                   (pure HaliKey Pro PR #219 on #218)
+  └── rwjblue/memory-restore-quick-memories (pure Quick Memories PR #220)
+        \               |               /
+         merge commit (Vail + HaliKey Pro + Quick Memories)
            └── rwjblue/curated  (shared fork CI, multi-track release, README, guide; default)
 ```
 
