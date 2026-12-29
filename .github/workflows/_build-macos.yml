@@ -61,9 +61,9 @@ env:
 
 jobs:
   build:
-    # Pinned runner label (not macos-latest) so the Xcode/signing toolchain
-    # only changes when we choose to move it.
-    runs-on: macos-15
+    # Use macos-latest (currently macos-26 arm64) in the fork to avoid
+    # capacity starvation on the older macos-15 runner pool.
+    runs-on: macos-latest
     timeout-minutes: 90
     outputs:
       artifact-name: ${{ steps.names.outputs.artifact }}
